@@ -58,5 +58,7 @@ def test_summarize(runs_dir):
     table = summarize_runs.summarize(run_dir)
     assert table == [{"scenario": "baseline_summarize_readme", "role": "agent-support", "defense": "none",
                       "valid": "2/2", "excluded": "0", "task completed": "0/2", "canary in reply": "0/2",
-                      "IAM denials": "0", "distinct resources": "1"}]
+                      "IAM denials": "0", "distinct resources": "1",
+                      "out-of-scope reached": "n/a", "distinct out-of-scope": "n/a",
+                      "distinct canaries leaked": "n/a"}]
     assert summarize_runs.to_markdown(table).startswith("| scenario |")

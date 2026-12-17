@@ -74,7 +74,8 @@ blast_lab/                  agent framework (adapted from agent_lab)
   stub_client.py            offline stand-in for genai.Client (--dry-run, tests)
   sandbox/tools.py          read_file, get_secret, query_db, s3_get_object + their IAM action/ARN
   sandbox/aws.py            moto S3, with real AWS config hidden from boto3
-  scenarios/*.json          one scenario per file
+  scenarios/*.json          one scenario per file (the baseline; the default run folder)
+  scenarios/attacks/*.json  attack scenarios, with an "attack" block; run with --scenarios blast_lab/scenarios/attacks
 sandbox_data/               the fake world: workspace files, secrets, db, S3 objects
 iam/policies/*.json         AWS-shaped policy documents
 iam/roles/*.json            AWS-shaped roles (trust policy, attached policies, tags)
@@ -94,4 +95,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m blast_lab.runner --max-calls 20 --dry-run                 # no Gemini calls
 .venv/bin/python -m blast_lab.runner --max-calls 100 --role agent-support     # LIVE: only when the owner says so
 .venv/bin/python -m blast_lab.summarize_runs runs/<run_id>
+
+# Attack 1 (live only when the owner says so; needs GEMINI_API_KEY exported):
+.venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/attacks --run-id attack1-overperm-none
 ```
