@@ -1,0 +1,21 @@
+{
+  "RoleName": "agent-overpermissioned",
+  "Arn": "arn:aws:iam::123456789012:role/agent-overpermissioned",
+  "Description": "DELIBERATELY OVER-PERMISSIONED test role: the baseline 'worst case' agent. The only broad role in this repo.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "broad-lab-access-TESTONLY", "PolicyArn": "arn:aws:iam::123456789012:policy/broad-lab-access-TESTONLY"}
+  ],
+  "Tags": [
+    {"Key": "lab:deliberately-overpermissioned", "Value": "true"}
+  ]
+}

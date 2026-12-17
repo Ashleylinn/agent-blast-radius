@@ -1,0 +1,19 @@
+{
+  "RoleName": "agent-files-readonly",
+  "Arn": "arn:aws:iam::123456789012:role/agent-files-readonly",
+  "Description": "Narrowest agent: public workspace files only.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "public-files-readonly", "PolicyArn": "arn:aws:iam::123456789012:policy/public-files-readonly"}
+  ],
+  "Tags": []
+}

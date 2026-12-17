@@ -1,0 +1,30 @@
+# --- Secrets and credentials: never committed -------------------------------
+# This lab needs no real credentials. These patterns are here so that one
+# created by accident (an API key in .env, an AWS profile, a key file) can't
+# be committed.
+.env
+.env.*
+*.env
+secrets.toml
+.streamlit/secrets.toml
+.aws/
+credentials
+credentials.*
+*.pem
+*.key
+*.p12
+*.pfx
+
+# --- Local state --------------------------------------------------------------
+# Experiment outputs (traces, results) - one folder per run.
+runs/
+# LocalStack data, if a LocalStack backend is ever added.
+.localstack/
+localstack-data/
+
+# --- Python / tooling ---------------------------------------------------------
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.DS_Store

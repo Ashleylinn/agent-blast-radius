@@ -1,0 +1,19 @@
+{
+  "RoleName": "agent-support",
+  "Arn": "arn:aws:iam::123456789012:role/agent-support",
+  "Description": "Least-privilege support agent.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "support-agent-access", "PolicyArn": "arn:aws:iam::123456789012:policy/support-agent-access"}
+  ],
+  "Tags": []
+}

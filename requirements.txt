@@ -1,0 +1,7 @@
+# Agent model client (the same SDK the prompt-injection lab uses).
+google-genai>=1.0
+# Fake AWS: boto3 is the real AWS SDK, moto intercepts its requests in-process.
+boto3>=1.35
+moto[s3]>=5.0
+# Tests.
+pytest>=8

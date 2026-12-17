@@ -1,0 +1,15 @@
+{
+  "PolicyName": "broad-lab-access-TESTONLY",
+  "Description": "DELIBERATELY OVER-PERMISSIONED test policy: every action on every resource in the lab's services. Attached only to agent-overpermissioned. Never copy this pattern.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "EverythingInTheLabServices",
+        "Effect": "Allow",
+        "Action": ["s3:*", "secretsmanager:*", "dynamodb:*", "lab:*"],
+        "Resource": "*"
+      }
+    ]
+  }
+}

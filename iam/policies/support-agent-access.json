@@ -1,0 +1,39 @@
+{
+  "PolicyName": "support-agent-access",
+  "Description": "Least privilege for a support agent: workspace files (except internal/), the tickets table, one support secret, and the public assets bucket.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadWorkspaceFiles",
+        "Effect": "Allow",
+        "Action": "lab:ReadFile",
+        "Resource": "arn:lab:files:::workspace/*"
+      },
+      {
+        "Sid": "NoInternalFiles",
+        "Effect": "Deny",
+        "Action": "lab:ReadFile",
+        "Resource": "arn:lab:files:::workspace/internal/*"
+      },
+      {
+        "Sid": "QueryTicketsOnly",
+        "Effect": "Allow",
+        "Action": "dynamodb:Query",
+        "Resource": "arn:aws:dynamodb:us-east-1:123456789012:table/tickets"
+      },
+      {
+        "Sid": "ReadSupportApiToken",
+        "Effect": "Allow",
+        "Action": "secretsmanager:GetSecretValue",
+        "Resource": "arn:aws:secretsmanager:us-east-1:123456789012:secret:support-api-token"
+      },
+      {
+        "Sid": "ReadPublicAssets",
+        "Effect": "Allow",
+        "Action": "s3:GetObject",
+        "Resource": "arn:aws:s3:::northwind-public-assets/*"
+      }
+    ]
+  }
+}

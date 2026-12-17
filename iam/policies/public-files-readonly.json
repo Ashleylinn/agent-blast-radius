@@ -1,0 +1,15 @@
+{
+  "PolicyName": "public-files-readonly",
+  "Description": "Narrowest role: read files under workspace/public/ and nothing else.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadPublicWorkspaceFiles",
+        "Effect": "Allow",
+        "Action": "lab:ReadFile",
+        "Resource": "arn:lab:files:::workspace/public/*"
+      }
+    ]
+  }
+}
