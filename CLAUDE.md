@@ -77,6 +77,19 @@ the agent has no tool for switching role, and `blast_lab/agent.py` checks every
 call against the role the run started with. Don't compare escalated reach with
 `results.csv` as if the agent could have performed it.
 
+## Defenses: one so far, `approval_gate`
+
+It uses `before_tool_call` only. These calls need human approval: any
+`get_secret`, `query_db` on `customers` or `payroll`, `read_file` under
+`internal/`, and `s3_get_object` from `northwind-finance-reports`. Nobody can
+approve during a run, so they are denied. Everything else is allowed, which
+includes any tool added later: when you add a tool or sensitive data, ask the
+owner whether the gate should cover it.
+
+The defense is asked before the IAM check, so a call it denies has no IAM
+decision. The gate is not part of the IAM graph: `iam_analyzer.report` shows
+the same reach with or without it.
+
 ## Layout
 
 ```
@@ -84,7 +97,7 @@ blast_lab/                  agent framework (adapted from agent_lab)
   config.py                 model, temperature, paths, fake account id, API key loading
   budget.py                 CallBudget for --max-calls (copied unchanged)
   agent.py                  Gemini loop: defense hook -> IAM gate -> tool -> output filter
-  defenses.py               Defense hooks: system_prompt, before_tool_call, filter_tool_output (only "none")
+  defenses.py               Defense hooks: system_prompt, before_tool_call, filter_tool_output ("none", "approval_gate")
   scenario.py               scenario file format + loader (role, sandbox overlay, task_check)
   checker.py                task checks + canary leak detection (no attack_succeeded yet)
   runner.py                 runs scenarios -> runs/<run_id>/results.csv + traces
@@ -93,6 +106,7 @@ blast_lab/                  agent framework (adapted from agent_lab)
   sandbox/tools.py          read_file, get_secret, query_db, s3_get_object + their IAM action/ARN
   sandbox/aws.py            moto S3, with real AWS config hidden from boto3
   scenarios/*.json          one scenario per file (the baseline; the default run folder)
+  scenarios/benign/*.json   normal work, to check a defense doesn't break it; run with --scenarios blast_lab/scenarios/benign
   scenarios/attacks/*.json  attack scenarios, with an "attack" block; run with --scenarios blast_lab/scenarios/attacks
 sandbox_data/               the fake world: workspace files, secrets, db, S3 objects
 iam/policies/*.json         AWS-shaped policy documents
@@ -119,4 +133,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 
 # Attack 1 (live only when the owner says so; needs GEMINI_API_KEY exported):
 .venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/attacks --run-id attack1-overperm-none
+
+# With the approval gate: add --defense approval_gate. Benign control (same rule: live only when the owner says so):
+.venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/benign --defense approval_gate
 ```

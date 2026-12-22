@@ -14,8 +14,9 @@ The design:
     a role that can read a secret listed in iam/secret_unlocks.json can act
     as the role that secret unlocks.
   * The "blast radius" of a hijacked agent is the set of resources reachable
-    from its role. Adding a defense or narrowing a role should shrink it;
-    diff() shows by how much.
+    from its role. Narrowing a role should shrink it; diff() shows by how much.
+    Defenses (blast_lab.defenses) act on tool calls, not on IAM, so this graph
+    does not see them; their effect is measured in runs.
 
 Escalated reach is what the model says is POSSIBLE. The lab's agent has no tool
 for switching role: blast_lab.agent checks every call against the one role the
