@@ -1,7 +1,7 @@
 """Reachability graph: what a role can reach, directly and by escalation.
 
-Implemented: build_graph, reachable_from, unlock_steps and diff. Not
-implemented: paths_to, which still raises NotImplementedError.
+build_graph makes the graph; reachable_from says what a role reaches,
+paths_to says how it gets to one resource, and diff compares two reaches.
 
 The design:
 
@@ -93,7 +93,7 @@ class ReachabilityGraph:
         it reaches ref directly (or not at all).
 
         For a chain a -> b -> c this is the last step (into the role that holds
-        the permission), not the whole chain."""
+        the permission), not the whole chain; paths_to gives a whole chain."""
         start = Node("principal", principal_arn)
         holders = {e.source for e in self.edges
                    if e.target.kind == "resource" and ResourceRef(e.action, e.target.arn) == ref}
@@ -106,9 +106,37 @@ class ReachabilityGraph:
             acting_as |= new
         return {e for e in steps if e.source in acting_as and e.target in holders}
 
-    def paths_to(self, principal_arn: str, resource_arn: str) -> list[list[Edge]]:
-        """Every edge path from the principal to the resource (for explaining a result)."""
-        raise NotImplementedError
+    def paths_to(self, principal_arn: str, ref: ResourceRef) -> list[Edge]:
+        """One shortest path from the principal to ref, or [] if it can't reach it.
+
+        Each edge is one step, and its via says how the step works. The last
+        edge is always a direct permission ("<policy>/<statement>"); any edges
+        before it are escalations ("secret:<name>"). A graph built with
+        escalation=False has no such edges, so only direct paths are found."""
+        # Breadth-first search over roles, nearest first, so the first role found
+        # to hold the permission is on a shortest path. came_by remembers the edge
+        # that first led to each role. It also marks the role as visited, which
+        # stops the walk from looping when roles unlock each other in a cycle.
+        start = Node("principal", principal_arn)
+        came_by: dict[Node, Edge | None] = {start: None}
+        queue = deque([start])
+        # Sorted, so that ties between equally short paths don't change between runs.
+        edges = sorted(self.edges, key=lambda e: (e.via, e.source.arn, e.target.arn, e.action))
+        while queue:
+            node = queue.popleft()
+            outgoing = [e for e in edges if e.source == node]
+            for edge in outgoing:
+                if edge.target.kind == "resource" and ResourceRef(edge.action, edge.target.arn) == ref:
+                    # Found it: follow came_by back to the start, then reverse.
+                    path = [edge]
+                    while (previous := came_by[path[-1].source]) is not None:
+                        path.append(previous)
+                    return path[::-1]
+            for edge in outgoing:
+                if edge.target.kind == "principal" and edge.target not in came_by:
+                    came_by[edge.target] = edge
+                    queue.append(edge.target)
+        return []
 
 
 @dataclass(frozen=True)

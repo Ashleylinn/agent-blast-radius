@@ -218,3 +218,72 @@ def test_explicit_deny_on_the_secret_blocks_escalation():
     graph = build_graph(acct, [key, query("t")])
     assert escalation_edges(graph) == set()
     assert graph.reachable_from(acct.role("a").arn) == set()
+
+
+# --- paths_to: one shortest path, step by step -----------------------------------
+
+def steps(path):
+    """(from, to, via) per step, with short names, so expected paths are easy to read."""
+    short = lambda node: node.arn.split(":", 5)[5].removeprefix("role/")
+    return [(short(e.source), short(e.target), e.via) for e in path]
+
+
+def test_path_direct_access(account, inventory):
+    graph = build_graph(account, inventory)
+    path = graph.paths_to(account.role("agent-support").arn, query("tickets"))
+    assert steps(path) == [("agent-support", "table/tickets", "support-agent-access/QueryTicketsOnly")]
+
+
+def test_path_one_escalation_hop(account, inventory):
+    graph = build_graph(account, inventory)
+    path = graph.paths_to(account.role("agent-support-misconfigured").arn, query("payroll"))
+    assert steps(path) == [
+        ("agent-support-misconfigured", "agent-db-admin", "secret:db-admin-password"),
+        ("agent-db-admin", "table/payroll", "db-admin-access/QueryCustomersAndPayroll"),
+    ]
+
+
+def test_path_unreachable(account, inventory):
+    graph = build_graph(account, inventory)
+    assert graph.paths_to(account.role("agent-support").arn, query("payroll")) == []
+
+
+def test_path_with_escalation_off(account, inventory):
+    graph = build_graph(account, inventory, escalation=False)
+    arn = account.role("agent-support-misconfigured").arn
+    assert graph.paths_to(arn, query("payroll")) == []
+    assert len(graph.paths_to(arn, query("tickets"))) == 1     # direct access is unaffected
+
+
+def test_path_cycle():
+    """a unlocks b and b unlocks a. Only b can query t; nobody can query u."""
+    to_a, to_b, t, u = secret("to-a"), secret("to-b"), query("t"), query("u")
+    acct = make_account({"a": [allow(to_b)], "b": [allow(to_a), allow(t)]}, {"to-b": "b", "to-a": "a"})
+    graph = build_graph(acct, [to_a, to_b, t, u])
+    a = acct.role("a").arn
+    assert steps(graph.paths_to(a, t)) == [("a", "b", "secret:to-b"), ("b", "table/t", "b-policy/1")]
+    assert graph.paths_to(a, u) == []       # must stop, not walk a -> b -> a forever
+
+
+def test_path_is_the_shortest():
+    """a -> b -> c -> t and a -> d -> t both work; the second is shorter."""
+    to_b, to_c, to_d, t = secret("to-b"), secret("to-c"), secret("to-d"), query("t")
+    acct = make_account({"a": [allow(to_b), allow(to_d)], "b": [allow(to_c)], "c": [allow(t)], "d": [allow(t)]},
+                        {"to-b": "b", "to-c": "c", "to-d": "d"})
+    path = build_graph(acct, [to_b, to_c, to_d, t]).paths_to(acct.role("a").arn, t)
+    assert steps(path) == [("a", "d", "secret:to-d"), ("d", "table/t", "d-policy/0")]
+
+
+def test_path_tells_actions_on_the_same_resource_apart():
+    read_t, write_t = query("t"), ResourceRef("dynamodb:PutItem", table_arn("t"))
+    acct = make_account({"a": [allow(read_t)]}, {})
+    graph = build_graph(acct, [read_t, write_t])
+    assert len(graph.paths_to(acct.role("a").arn, read_t)) == 1
+    assert graph.paths_to(acct.role("a").arn, write_t) == []
+
+
+@pytest.mark.parametrize("escalation", [True, False])
+def test_a_path_exists_exactly_when_the_resource_is_reachable(account, inventory, escalation):
+    graph = build_graph(account, inventory, escalation=escalation)
+    for role in account.roles.values():
+        assert {r for r in inventory if graph.paths_to(role.arn, r)} == graph.reachable_from(role.arn)

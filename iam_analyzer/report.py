@@ -4,6 +4,7 @@ Usage:
     python -m iam_analyzer.report --role agent-support
     python -m iam_analyzer.report --role agent-support --against agent-overpermissioned
     python -m iam_analyzer.report --role agent-support-misconfigured [--no-escalation]
+    python -m iam_analyzer.report --role agent-support-misconfigured --paths --mermaid
 
 --against names the BASELINE: the table shows what --role removed, kept and
 added compared with it (diff(before=against, after=role)).
@@ -13,10 +14,14 @@ names the secret and the role it unlocks if the access needs an escalation.
 For a "removed" row it describes how the BASELINE reached it. --no-escalation
 ignores escalation for every role in the report.
 
+--paths adds, for every resource --role reaches through escalation, one
+shortest path to it, step by step. --mermaid adds the same paths as a Mermaid
+flowchart. Both describe --role only, never the --against baseline.
+
 Reach is computed with this lab's simplified IAM model (see evaluate.py). It
 is not a statement about what real AWS would allow.
 
-This file only loads data and formats output. The reach and diff logic is in
+This file only loads data and formats output. The reach, path and diff logic is in
 graph.py.
 """
 
@@ -32,10 +37,15 @@ def _ordered(refs):
     return sorted(refs, key=lambda r: (r.action, r.arn))
 
 
+def _name(node) -> str:
+    """The part of an ARN after the account: "agent-support", "table/payroll", "secret:x"."""
+    return node.arn.split(":", 5)[5].removeprefix("role/")
+
+
 def how(graph, role, ref) -> str:
     """"direct", or which secret led to this access: "secret:<name> -> <unlocked role>"."""
     steps = graph.unlock_steps(role.arn, ref)
-    return "; ".join(sorted(f"{e.via} -> {e.target.arn.rsplit('/', 1)[1]}" for e in steps)) or "direct"
+    return "; ".join(sorted(f"{e.via} -> {_name(e.target)}" for e in steps)) or "direct"
 
 
 def reach_table(graph, role, refs) -> str:
@@ -52,12 +62,64 @@ def diff_table(graph, role, against, result) -> str:
     return "\n".join(lines)
 
 
+def escalation_paths(graph, role, refs) -> dict:
+    """{ref: path} for the refs that need at least one escalation step."""
+    paths = {r: graph.paths_to(role.arn, r) for r in _ordered(refs)}
+    return {r: path for r, path in paths.items() if len(path) > 1}
+
+
+def paths_text(paths) -> str:
+    lines = []
+    for ref, path in paths.items():
+        lines += [f"{ref.action} on {ref.arn}", ""]
+        for number, e in enumerate(path, 1):
+            if e.target.kind == "principal":
+                step = f"{_name(e.source)} reads {e.via}, which unlocks {_name(e.target)}"
+            else:
+                step = f"{_name(e.source)} is allowed {e.action} by {e.via}"
+            lines.append(f"{number}. {step}")
+        lines.append("")
+    return "\n".join(lines).rstrip()
+
+
+def paths_mermaid(paths) -> str:
+    # Paths often share steps, so collect the distinct edges first (a dict keeps
+    # their order) and draw each one once. Mermaid needs simple node ids, so
+    # nodes are numbered and the readable name goes in the label.
+    edges = list(dict.fromkeys(e for path in paths.values() for e in path))
+    ids = {node: f"n{i}" for i, node in enumerate(dict.fromkeys(n for e in edges for n in (e.source, e.target)))}
+    lines = ["```mermaid", "flowchart LR"]
+    for node, node_id in ids.items():
+        # Roles are boxes, resources are cylinders.
+        label = f'["{_name(node)}"]' if node.kind == "principal" else f'[("{_name(node)}")]'
+        lines.append(f"    {node_id}{label}")
+    for e in edges:
+        label = f"reads {e.via}" if e.target.kind == "principal" else e.action
+        lines.append(f'    {ids[e.source]} -->|"{label}"| {ids[e.target]}')
+    return "\n".join(lines + ["```"])
+
+
+def print_paths(graph, role, refs, *, text: bool, mermaid: bool) -> None:
+    if not (text or mermaid):
+        return
+    print(f"\n#### Paths: what {role.name} reaches through escalation\n")
+    paths = escalation_paths(graph, role, refs)
+    if not paths:
+        print("No resource is reached through escalation.")
+        return
+    print("\n\n".join(([paths_text(paths)] if text else []) + ([paths_mermaid(paths)] if mermaid else [])))
+
+
 def main(argv=None) -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--role", required=True, help="RoleName from iam/roles/")
     p.add_argument("--against", help="baseline RoleName to compare --role with")
     p.add_argument("--no-escalation", action="store_true",
                    help="direct reach only: don't follow 'secret unlocks role' steps")
+    p.add_argument("--paths", action="store_true",
+                   help="also print the path to every resource --role reaches through escalation")
+    p.add_argument("--mermaid", action="store_true",
+                   help="also print those paths as a Mermaid flowchart")
     args = p.parse_args(argv)
 
     account = load_account(IAM_DIR, ACCOUNT_ID)
@@ -76,6 +138,7 @@ def main(argv=None) -> None:
                 else f"{direct} direct, {len(reached) - direct} through escalation")
         print(f"### Reach of {role.name}: {len(reached)} of {len(inventory)} ({note})\n")
         print(reach_table(graph, role, reached))
+        print_paths(graph, role, reached, text=args.paths, mermaid=args.mermaid)
         return
 
     result = diff(graph.reachable_from(against.arn), reached)
@@ -83,6 +146,7 @@ def main(argv=None) -> None:
           f"{len(result.kept)} kept, {len(result.added)} added"
           f"{' (escalation not followed)' if args.no_escalation else ''}\n")
     print(diff_table(graph, role, against, result))
+    print_paths(graph, role, reached, text=args.paths, mermaid=args.mermaid)
 
 
 if __name__ == "__main__":

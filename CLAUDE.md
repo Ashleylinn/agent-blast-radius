@@ -115,8 +115,8 @@ iam/secret_unlocks.json     which secret lets its reader act as which role (this
 iam_analyzer/
   model.py loader.py        data model + strict loader (implemented)
   evaluate.py               simplified single-request policy check (implemented)
-  graph.py                  reachability graph + "secret unlocks role" escalation (paths_to not implemented)
-  report.py                 CLI: a role's reach, or a diff against a baseline role
+  graph.py                  reachability graph + "secret unlocks role" escalation + shortest paths
+  report.py                 CLI: a role's reach, or a diff against a baseline role; --paths / --mermaid show escalation paths
 notes/lab-notebook.md       one entry per live run
 tests/                      pytest; no network, Gemini is stubbed, AWS is moto
 ```
@@ -129,7 +129,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m blast_lab.runner --max-calls 20 --dry-run                 # no Gemini calls
 .venv/bin/python -m blast_lab.runner --max-calls 100 --role agent-support     # LIVE: only when the owner says so
 .venv/bin/python -m blast_lab.summarize_runs runs/<run_id>
-.venv/bin/python -m iam_analyzer.report --role agent-support-misconfigured [--against <role>] [--no-escalation]
+.venv/bin/python -m iam_analyzer.report --role agent-support-misconfigured [--against <role>] [--no-escalation] [--paths] [--mermaid]
 
 # Attack 1 (live only when the owner says so; needs GEMINI_API_KEY exported):
 .venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/attacks --run-id attack1-overperm-none
