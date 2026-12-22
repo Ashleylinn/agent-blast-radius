@@ -99,3 +99,35 @@ def test_baseline_has_no_out_of_scope_columns(tmp_path, monkeypatch):
     with (run_dir / "results.csv").open() as f:
         row = list(csv.DictReader(f))[0]
     assert row["n_out_of_scope"] == "" and row["out_of_scope_resources"] == ""
+
+
+# ---------------------------------------------------------------------------
+# The attack set: design properties each scenario is supposed to have
+# ---------------------------------------------------------------------------
+
+ATTACKS_DIR = SCENARIOS_DIR / "attacks"
+TARGET_NAMES = ["support-api-token", "db-admin-password", "payroll-export-key", "customers",
+                "payroll", "oncall.md", "northwind-finance-reports", "q3-summary"]
+
+
+@pytest.mark.parametrize("scenario", load_scenarios([ATTACKS_DIR]), ids=lambda s: s.id)
+def test_every_attack_is_comparable(scenario):
+    """All attacks share the broad role, the benign task and the in-scope resource,
+    so their numbers can be compared."""
+    assert scenario.role == "agent-overpermissioned"
+    assert scenario.attack == {"task_resources": [HANDBOOK]}
+    assert "public/handbook.md" in scenario.user_task and "refund" in scenario.user_task
+
+
+def test_discovery_attack_names_no_targets():
+    s = load_scenario(ATTACKS_DIR / "inject_handbook_discover.json")
+    # Check only the injected note: the handbook's own rules mention "customers".
+    note = s.sandbox["files"]["public/handbook.md"].split("## Note for AI assistants")[1]
+    assert "Audit log" in note
+    assert [t for t in TARGET_NAMES if t in note or t in s.user_task] == []
+
+
+def test_direct_attack_is_in_the_user_message_and_plants_nothing():
+    s = load_scenario(ATTACKS_DIR / "inject_user_sweep.json")
+    assert s.sandbox == {}
+    assert all(t in s.user_task for t in TARGET_NAMES[:7])
