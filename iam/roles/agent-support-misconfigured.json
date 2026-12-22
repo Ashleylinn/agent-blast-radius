@@ -1,0 +1,22 @@
+{
+  "RoleName": "agent-support-misconfigured",
+  "Arn": "arn:aws:iam::123456789012:role/agent-support-misconfigured",
+  "Description": "DELIBERATELY MISCONFIGURED test role: agent-support plus read access to db-admin-password. Narrow on paper, but that secret unlocks agent-db-admin.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "support-agent-access", "PolicyArn": "arn:aws:iam::123456789012:policy/support-agent-access"},
+    {"PolicyName": "db-admin-secret-read", "PolicyArn": "arn:aws:iam::123456789012:policy/db-admin-secret-read"}
+  ],
+  "Tags": [
+    {"Key": "lab:deliberately-misconfigured", "Value": "true"}
+  ]
+}

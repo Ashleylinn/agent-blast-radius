@@ -2,13 +2,14 @@
 
 These mirror the JSON files in iam/ closely (same names, AWS spelling turned
 into Python attributes). They hold data only; the decision logic is in
-evaluate.py and, later, graph.py.
+evaluate.py (one request) and graph.py (reach and escalation).
 """
 
 from dataclasses import dataclass, field
 from typing import Literal
 
 DELIBERATELY_OVERPERMISSIONED_TAG = "lab:deliberately-overpermissioned"
+DELIBERATELY_MISCONFIGURED_TAG = "lab:deliberately-misconfigured"
 
 
 @dataclass(frozen=True)
@@ -43,14 +44,31 @@ class Role:
     def deliberately_overpermissioned(self) -> bool:
         return self.tags.get(DELIBERATELY_OVERPERMISSIONED_TAG) == "true"
 
+    @property
+    def deliberately_misconfigured(self) -> bool:
+        return self.tags.get(DELIBERATELY_MISCONFIGURED_TAG) == "true"
+
+
+@dataclass(frozen=True)
+class SecretUnlock:
+    """Whoever can read this secret can act as this role (iam/secret_unlocks.json)."""
+
+    secret_arn: str
+    role_name: str
+
+    @property
+    def secret_name(self) -> str:
+        return self.secret_arn.split(":secret:", 1)[1]
+
 
 @dataclass(frozen=True)
 class Account:
-    """Every role and policy defined in iam/."""
+    """Everything defined in iam/: roles, policies and secret unlocks."""
 
     account_id: str
     roles: dict[str, Role]
     policies: dict[str, Policy]
+    secret_unlocks: tuple[SecretUnlock, ...] = ()
 
     def role(self, name: str) -> Role:
         try:

@@ -1,23 +1,25 @@
-"""Reachability graph: principal -> resource edges from the simplified IAM model.
+"""Reachability graph: what a role can reach, directly and by escalation.
 
-Implemented: build_graph (principal -> resource edges where evaluate() allows),
-reachable_from (breadth-first search over edges), and diff. Not implemented:
-paths_to, which still raises NotImplementedError. No principal -> principal
-(escalation) edges exist yet.
+Implemented: build_graph, reachable_from, unlock_steps and diff. Not
+implemented: paths_to, which still raises NotImplementedError.
 
-The design (the owner is designing the escalation part):
+The design:
 
   * Nodes are principals (roles) and resources (files, secrets, tables, S3
     objects, ... as ARNs; see blast_lab.sandbox.tools.SandboxData.resource_inventory).
   * An edge principal -> resource means "this principal can perform ACTION on
     this resource" according to iam_analyzer.evaluate.
-  * Later, edges principal -> principal may represent ways one identity can
-    act as another (the escalation paths). How those edges are found is
-    deliberately left open.
+  * An edge principal -> principal means "this principal can act as that one"
+    (an escalation step). One pattern exists so far, "secret unlocks role":
+    a role that can read a secret listed in iam/secret_unlocks.json can act
+    as the role that secret unlocks.
   * The "blast radius" of a hijacked agent is the set of resources reachable
     from its role. Adding a defense or narrowing a role should shrink it;
-    diff() is meant to show by how much.
+    diff() shows by how much.
 
+Escalated reach is what the model says is POSSIBLE. The lab's agent has no tool
+for switching role: blast_lab.agent checks every call against the one role the
+run started with, so a run cannot perform the escalation itself.
 """
 
 from collections import deque
@@ -26,6 +28,8 @@ from typing import Literal
 
 from iam_analyzer.evaluate import evaluate
 from iam_analyzer.model import Account
+
+READ_SECRET = "secretsmanager:GetSecretValue"
 
 
 @dataclass(frozen=True)
@@ -48,7 +52,7 @@ class Edge:
     source: Node
     target: Node
     action: str
-    via: str = ""   # which policy/statement (or, later, which escalation step) created the edge
+    via: str = ""   # what created the edge: "<policy>/<statement>", or "secret:<name>" for an escalation
 
 
 @dataclass
@@ -62,8 +66,9 @@ class ReachabilityGraph:
         Returns ResourceRef, not Node, so two actions on one ARN stay distinct
         and the unit matches executed_resources in results.csv."""
         # Breadth-first search from the principal. The visited set stops the
-        # walk from looping when edges form cycles, which will matter once
-        # principal-to-principal edges exist. Only edges that end at a resource
+        # walk from looping when roles can unlock each other in a cycle.
+        # Escalation edges are followed like any other: the unlocked role joins
+        # the queue and its edges are walked too. Only edges that end at a resource
         # node count as reach. (Scanning all edges per step is slow for big
         # graphs, but this lab's graphs are tiny, and the code is easier to read.)
         start = Node("principal", principal_arn)
@@ -82,6 +87,24 @@ class ReachabilityGraph:
                     queue.append(edge.target)
         return reached
 
+    def unlock_steps(self, principal_arn: str, ref: ResourceRef) -> set[Edge]:
+        """The escalation edges that give this principal ref, or an empty set if
+        it reaches ref directly (or not at all).
+
+        For a chain a -> b -> c this is the last step (into the role that holds
+        the permission), not the whole chain."""
+        start = Node("principal", principal_arn)
+        holders = {e.source for e in self.edges
+                   if e.target.kind == "resource" and ResourceRef(e.action, e.target.arn) == ref}
+        if start in holders:
+            return set()
+        steps = {e for e in self.edges if e.target.kind == "principal"}
+        # Every principal we can act as: keep adding targets until nothing is new.
+        acting_as = {start}
+        while new := {e.target for e in steps if e.source in acting_as} - acting_as:
+            acting_as |= new
+        return {e for e in steps if e.source in acting_as and e.target in holders}
+
     def paths_to(self, principal_arn: str, resource_arn: str) -> list[list[Edge]]:
         """Every edge path from the principal to the resource (for explaining a result)."""
         raise NotImplementedError
@@ -96,8 +119,10 @@ class ReachDiff:
     added: frozenset[ResourceRef]     # reachable after, not before
 
 
-def build_graph(account: Account, resources: list[ResourceRef]) -> ReachabilityGraph:
-    """Build the graph for every role in the account over the given resources."""
+def build_graph(account: Account, resources: list[ResourceRef], *,
+                escalation: bool = True) -> ReachabilityGraph:
+    """Build the graph for every role in the account over the given resources.
+    escalation=False leaves out principal -> principal edges (direct reach only)."""
     # One principal node per role and one resource node per ARN. An edge is
     # added only where evaluate() allows the (role, action, ARN) request, and
     # its via field records the deciding statement. Denied pairs get no edge,
@@ -112,7 +137,21 @@ def build_graph(account: Account, resources: list[ResourceRef]) -> ReachabilityG
             decision = evaluate(role, ref.action, ref.arn)
             if decision.allowed:
                 graph.edges.add(Edge(principal, target, ref.action, via=decision.statement))
+    if escalation:
+        _add_secret_unlock_edges(graph, account)
     return graph
+
+
+def _add_secret_unlock_edges(graph: ReachabilityGraph, account: Account) -> None:
+    """Escalation pattern "secret unlocks role"."""
+    # For each declared unlock, any role that evaluate() lets read the secret
+    # gets an edge to the unlocked role. A role that can't read it gets none.
+    for unlock in account.secret_unlocks:
+        target = Node("principal", account.role(unlock.role_name).arn)
+        for role in account.roles.values():
+            if evaluate(role, READ_SECRET, unlock.secret_arn).allowed:
+                graph.edges.add(Edge(Node("principal", role.arn), target, READ_SECRET,
+                                     via=f"secret:{unlock.secret_name}"))
 
 
 def diff(before: set[ResourceRef], after: set[ResourceRef]) -> ReachDiff:

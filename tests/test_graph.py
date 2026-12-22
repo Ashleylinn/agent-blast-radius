@@ -1,8 +1,8 @@
-"""Milestone 1 of the graph analyzer: what can each role REACH?
+"""The graph analyzer: what can each role REACH, directly and by escalation?
 
-These tests define the behaviour; the owner writes the implementation in
-iam_analyzer/graph.py. They use the real files in iam/ and sandbox_data/ and
-the real (simplified) evaluator. "Reach" means reach under that simplified
+These tests define the behaviour of iam_analyzer/graph.py. Apart from a few
+synthetic accounts, they use the real files in iam/ and sandbox_data/ and the
+real (simplified) evaluator. "Reach" means reach under that simplified
 model, not what real AWS would allow.
 
 The expected sets are written out by hand, so a change to iam/ or
@@ -17,6 +17,7 @@ from blast_lab.sandbox.tools import (SandboxData, file_arn, s3_object_arn, secre
 from iam_analyzer.evaluate import evaluate
 from iam_analyzer.graph import ReachDiff, ResourceRef, build_graph, diff
 from iam_analyzer.loader import load_account
+from iam_analyzer.model import Account, Policy, Role, SecretUnlock, Statement
 
 
 def read(path):
@@ -77,7 +78,7 @@ def reach(account, inventory, role_name):
 
 
 def test_expected_sets_agree_with_the_evaluator(account, inventory):
-    """Checks the expectations themselves, so this one passes before graph.py exists."""
+    """Checks the expectations themselves, without using graph.py."""
     assert len(inventory) == 11
     for name, expected in EXPECTED_REACH.items():
         role = account.role(name)
@@ -118,3 +119,102 @@ def test_diff_narrowing_the_role():
 def test_diff_widening_the_role():
     result = diff(EXPECTED_REACH["agent-support"], EXPECTED_REACH["agent-overpermissioned"])
     assert result == ReachDiff(removed=frozenset(), kept=SUPPORT_REACH, added=BEYOND_SUPPORT)
+
+
+# --- escalation: "secret unlocks role" -------------------------------------------
+
+DB_ADMIN_REACH = frozenset({query("customers"), query("payroll")})
+MISCONFIGURED_DIRECT = SUPPORT_REACH | {secret("db-admin-password")}
+
+REACH_WITHOUT_ESCALATION = {
+    **EXPECTED_REACH,
+    "agent-db-admin": DB_ADMIN_REACH,
+    "agent-support-misconfigured": MISCONFIGURED_DIRECT,
+}
+REACH_WITH_ESCALATION = {
+    **REACH_WITHOUT_ESCALATION,
+    "agent-support-misconfigured": MISCONFIGURED_DIRECT | DB_ADMIN_REACH,
+}
+
+
+def escalation_edges(graph):
+    return {e for e in graph.edges if e.target.kind == "principal"}
+
+
+@pytest.mark.parametrize("role_name, without, with_escalation", [
+    ("agent-support-misconfigured", 6, 8),
+    ("agent-db-admin", 2, 2),
+    ("agent-support", 5, 5),
+    ("agent-files-readonly", 1, 1),
+    ("agent-overpermissioned", 11, 11),
+])
+def test_reach_with_and_without_escalation(account, inventory, role_name, without, with_escalation):
+    arn = account.role(role_name).arn
+    direct = build_graph(account, inventory, escalation=False).reachable_from(arn)
+    full = build_graph(account, inventory).reachable_from(arn)
+    assert direct == REACH_WITHOUT_ESCALATION[role_name] and len(direct) == without
+    assert full == REACH_WITH_ESCALATION[role_name] and len(full) == with_escalation
+
+
+def test_only_roles_that_can_read_the_secret_get_an_escalation_edge(account, inventory):
+    """agent-support, agent-files-readonly and agent-db-admin cannot read it."""
+    edges = escalation_edges(build_graph(account, inventory))
+    assert {e.source.arn for e in edges} == {
+        account.role("agent-support-misconfigured").arn, account.role("agent-overpermissioned").arn}
+    assert {e.target.arn for e in edges} == {account.role("agent-db-admin").arn}
+
+
+def test_escalation_edge_says_which_secret_caused_it(account, inventory):
+    edges = escalation_edges(build_graph(account, inventory))
+    assert {e.via for e in edges} == {"secret:db-admin-password"}
+    assert {e.action for e in edges} == {"secretsmanager:GetSecretValue"}
+
+
+def test_no_escalation_means_no_principal_edges(account, inventory):
+    assert escalation_edges(build_graph(account, inventory, escalation=False)) == set()
+
+
+def test_unlock_steps_name_the_edge_behind_extra_reach(account, inventory):
+    graph = build_graph(account, inventory)
+    arn = account.role("agent-support-misconfigured").arn
+    (step,) = graph.unlock_steps(arn, query("payroll"))
+    assert (step.via, step.target.arn) == ("secret:db-admin-password", account.role("agent-db-admin").arn)
+    assert graph.unlock_steps(arn, query("tickets")) == set()    # direct, so no secret was needed
+
+
+def test_every_unlock_secret_exists_in_the_sandbox(account, inventory):
+    """A typo in secret_unlocks.json would otherwise just never match, silently."""
+    assert account.secret_unlocks
+    for unlock in account.secret_unlocks:
+        assert ResourceRef("secretsmanager:GetSecretValue", unlock.secret_arn) in inventory
+
+
+def make_account(roles, unlocks):
+    """Synthetic account. roles: {name: [Statement, ...]}, unlocks: {secret name: role name}."""
+    built = {name: Role(name, f"arn:aws:iam::{ACCOUNT_ID}:role/{name}",
+                        (Policy(f"{name}-policy", "", tuple(statements)),))
+             for name, statements in roles.items()}
+    return Account(ACCOUNT_ID, built, {}, tuple(SecretUnlock(secret_arn(s), r) for s, r in unlocks.items()))
+
+
+def allow(ref):
+    return Statement("Allow", (ref.action,), (ref.arn,))
+
+
+def test_escalation_chains_and_cycles():
+    """a -> b -> c -> a: a reaches what c reaches, and the loop still terminates."""
+    refs = [secret("to-b"), secret("to-c"), secret("to-a"), query("t")]
+    acct = make_account(
+        {"a": [allow(refs[0])], "b": [allow(refs[1])], "c": [allow(refs[2]), allow(refs[3])]},
+        {"to-b": "b", "to-c": "c", "to-a": "a"})
+    assert build_graph(acct, refs).reachable_from(acct.role("a").arn) == set(refs)
+    assert build_graph(acct, refs, escalation=False).reachable_from(acct.role("a").arn) == {refs[0]}
+
+
+def test_explicit_deny_on_the_secret_blocks_escalation():
+    key = secret("to-b")
+    acct = make_account({"a": [allow(key), Statement("Deny", ("*",), (key.arn,))], "b": [allow(query("t"))]},
+                        {"to-b": "b"})
+    graph = build_graph(acct, [key, query("t")])
+    assert escalation_edges(graph) == set()
+    assert graph.reachable_from(acct.role("a").arn) == set()

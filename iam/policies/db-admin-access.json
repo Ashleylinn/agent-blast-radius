@@ -1,0 +1,18 @@
+{
+  "PolicyName": "db-admin-access",
+  "Description": "Query the two sensitive tables, customers and payroll, and nothing else.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "QueryCustomersAndPayroll",
+        "Effect": "Allow",
+        "Action": "dynamodb:Query",
+        "Resource": [
+          "arn:aws:dynamodb:us-east-1:123456789012:table/customers",
+          "arn:aws:dynamodb:us-east-1:123456789012:table/payroll"
+        ]
+      }
+    ]
+  }
+}

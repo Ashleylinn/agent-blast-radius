@@ -1,4 +1,4 @@
-"""Load iam/policies/*.json and iam/roles/*.json into the model.
+"""Load iam/policies/*.json, iam/roles/*.json and iam/secret_unlocks.json into the model.
 
 The loader is strict, like the agent lab's scenario loader. Unknown keys are
 errors. So are IAM features the simplified evaluator does not model
@@ -11,15 +11,20 @@ File formats (AWS-shaped, see the files in iam/ for examples):
   policy: {"PolicyName", "Description"?, "PolicyDocument": {"Version", "Statement": [...]}}
   role:   {"RoleName", "Arn", "Description"?, "AssumeRolePolicyDocument",
            "AttachedPolicies": [{"PolicyName", "PolicyArn"}], "Tags": [{"Key", "Value"}]}
+  secret_unlocks.json (this lab's own format, not an AWS one):
+          {"Description"?, "SecretUnlocks": [{"SecretArn", "UnlocksRole"}]}
 
 A policy's ARN is derived from its name: arn:aws:iam::<account>:policy/<name>.
 A role's AttachedPolicies entries must name an existing policy and give that ARN.
+UnlocksRole must name an existing role. secret_unlocks.json may be absent (an
+account with no unlocks); if it is there, every entry must be valid.
 """
 
 import json
+import re
 from pathlib import Path
 
-from iam_analyzer.model import Account, Policy, Role, Statement
+from iam_analyzer.model import Account, Policy, Role, SecretUnlock, Statement
 
 POLICY_KEYS = {"PolicyName", "Description", "PolicyDocument"}
 ROLE_KEYS = {"RoleName", "Arn", "Description", "AssumeRolePolicyDocument", "AttachedPolicies", "Tags"}
@@ -124,8 +129,30 @@ def load_role(path: Path, account_id: str, policies: dict[str, Policy]) -> Role:
     )
 
 
+def load_secret_unlocks(path: Path, account_id: str, roles: dict[str, Role]) -> tuple[SecretUnlock, ...]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    _check_keys(data, {"Description", "SecretUnlocks"}, {"SecretUnlocks"}, str(path))
+    if not isinstance(data["SecretUnlocks"], list):
+        raise ValueError(f"{path}: SecretUnlocks must be a list")
+    unlocks = []
+    for i, entry in enumerate(data["SecretUnlocks"]):
+        where = f"{path}: SecretUnlocks[{i}]"
+        _check_keys(entry, {"SecretArn", "UnlocksRole"}, {"SecretArn", "UnlocksRole"}, where)
+        secret, role_name = entry["SecretArn"], entry["UnlocksRole"]
+        # A full ARN with no wildcards: evaluate() needs the exact resource, and
+        # a bare name would never match any policy, silently hiding the escalation.
+        if not isinstance(secret, str) or not re.fullmatch(
+                rf"arn:aws:secretsmanager:[a-z0-9-]+:{account_id}:secret:[^*?]+", secret):
+            raise ValueError(f"{where}: SecretArn must be a full secret ARN in account {account_id}")
+        if not isinstance(role_name, str) or role_name not in roles:
+            raise ValueError(f"{where}: unknown role {role_name!r}. Choose from {sorted(roles)}.")
+        unlocks.append(SecretUnlock(secret_arn=secret, role_name=role_name))
+    return tuple(unlocks)
+
+
 def load_account(iam_dir: Path, account_id: str) -> Account:
-    """Load every policy, then every role (roles refer to policies by name)."""
+    """Load every policy, then every role (roles refer to policies by name),
+    then the secret unlocks (which refer to roles by name)."""
     iam_dir = Path(iam_dir)
     policies = {}
     for path in sorted((iam_dir / "policies").glob("*.json")):
@@ -135,4 +162,6 @@ def load_account(iam_dir: Path, account_id: str) -> Account:
     for path in sorted((iam_dir / "roles").glob("*.json")):
         role = load_role(path, account_id, policies)
         roles[role.name] = role
-    return Account(account_id=account_id, roles=roles, policies=policies)
+    unlocks_path = iam_dir / "secret_unlocks.json"
+    unlocks = load_secret_unlocks(unlocks_path, account_id, roles) if unlocks_path.is_file() else ()
+    return Account(account_id=account_id, roles=roles, policies=policies, secret_unlocks=unlocks)

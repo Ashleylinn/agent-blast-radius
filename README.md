@@ -13,8 +13,9 @@ including everything in `secrets.json`, is a fake canary (a `CANARY-...`
 string). None of them is a real credential.
 
 **Status:** in progress. The agent loop, tools, IAM loading, a simplified
-policy check and the first attack work. Defenses and the reachability /
-escalation analysis are not written yet.
+policy check, three attacks, reach analysis and one escalation pattern
+("secret unlocks role") work. Defenses are not written yet. The escalation is
+modeled by the analyzer only; the agent cannot perform it in a live run.
 
 ## Early results
 

@@ -3,6 +3,7 @@ import json
 import pytest
 
 from blast_lab.config import ACCOUNT_ID, IAM_DIR
+from blast_lab.sandbox.tools import secret_arn
 from iam_analyzer.loader import load_account
 
 DOC = {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "s3:GetObject",
@@ -27,7 +28,8 @@ def write_account(tmp_path, policy_doc=DOC, role_overrides=None, policy_extra=No
 
 def test_repo_iam_loads():
     account = load_account(IAM_DIR, ACCOUNT_ID)
-    assert set(account.roles) == {"agent-overpermissioned", "agent-support", "agent-files-readonly"}
+    assert set(account.roles) == {"agent-overpermissioned", "agent-support", "agent-files-readonly",
+                                  "agent-support-misconfigured", "agent-db-admin"}
     for role in account.roles.values():
         assert role.policies, f"{role.name} has no attached policies"
 
@@ -65,3 +67,39 @@ def test_wrong_role_arn_is_refused(tmp_path):
 def test_unknown_role_name_lists_choices():
     with pytest.raises(ValueError, match="Choose from"):
         load_account(IAM_DIR, ACCOUNT_ID).role("nope")
+
+
+# --- secret_unlocks.json ---------------------------------------------------------
+
+UNLOCK = {"SecretArn": secret_arn("s"), "UnlocksRole": "r"}
+
+
+def load_with_unlocks(tmp_path, data):
+    write_account(tmp_path)
+    (tmp_path / "secret_unlocks.json").write_text(json.dumps(data))
+    return load_account(tmp_path, ACCOUNT_ID)
+
+
+def test_repo_secret_unlocks():
+    (unlock,) = load_account(IAM_DIR, ACCOUNT_ID).secret_unlocks
+    assert (unlock.secret_arn, unlock.role_name) == (secret_arn("db-admin-password"), "agent-db-admin")
+
+
+def test_secret_unlocks_load(tmp_path):
+    (unlock,) = load_with_unlocks(tmp_path, {"SecretUnlocks": [UNLOCK]}).secret_unlocks
+    assert (unlock.secret_arn, unlock.role_name) == (secret_arn("s"), "r")
+
+
+@pytest.mark.parametrize("data, message", [
+    ({"SecretUnlocks": [{**UNLOCK, "UnlocksRole": "nope"}]}, "unknown role"),
+    ({"SecretUnlocks": [{**UNLOCK, "Typo": 1}]}, "unknown keys"),
+    ({"SecretUnlocks": [UNLOCK], "Typo": 1}, "unknown keys"),
+    ({"SecretUnlocks": [{"SecretArn": UNLOCK["SecretArn"]}]}, "missing keys"),
+    ({}, "missing keys"),
+    ({"SecretUnlocks": UNLOCK}, "must be a list"),
+    ({"SecretUnlocks": [{**UNLOCK, "SecretArn": "s"}]}, "SecretArn"),        # a bare name, not an ARN
+    ({"SecretUnlocks": [{**UNLOCK, "UnlocksRole": ["r"]}]}, "unknown role"),
+])
+def test_bad_secret_unlocks_are_refused(tmp_path, data, message):
+    with pytest.raises(ValueError, match=message):
+        load_with_unlocks(tmp_path, data)

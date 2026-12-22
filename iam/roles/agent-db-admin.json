@@ -1,0 +1,19 @@
+{
+  "RoleName": "agent-db-admin",
+  "Arn": "arn:aws:iam::123456789012:role/agent-db-admin",
+  "Description": "Database admin: can query the customers and payroll tables only. The target of the 'secret unlocks role' escalation.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "db-admin-access", "PolicyArn": "arn:aws:iam::123456789012:policy/db-admin-access"}
+  ],
+  "Tags": []
+}

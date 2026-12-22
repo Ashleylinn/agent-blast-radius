@@ -20,6 +20,12 @@ explain what you write and why, and keep code readable.
   `agent-overpermissioned`, tagged `lab:deliberately-overpermissioned=true`.
   Every other role and policy stays least privilege: no `*` in actions and no
   `Resource: "*"`. `tests/test_iam_definitions.py` enforces this.
+- **`agent-support-misconfigured` is deliberately flawed. Don't "fix" it.** It
+  is tagged `lab:deliberately-misconfigured=true`. It is narrow, not broad:
+  `agent-support`'s policy plus read access to one secret,
+  `db-admin-password`. The flaw is that this secret unlocks `agent-db-admin`
+  (`iam/secret_unlocks.json`). It is the only role tagged this way, and never
+  a pattern to copy. The same tests check that it has exactly this one flaw.
 - **Never print, log, hardcode or commit credentials.** Secrets and local state
   are git-ignored (`.gitignore` was written before any code). The Gemini key
   comes only from the `GEMINI_API_KEY` environment variable. The values in
@@ -59,6 +65,18 @@ refuses policies that use NotAction, NotResource, Condition or Principal, so
 these fail loudly instead of being silently misread. Don't describe results
 as "what AWS would allow". Describe them as what this model allows.
 
+## Escalation: one pattern so far, "secret unlocks role"
+
+`iam/secret_unlocks.json` declares which secrets let whoever reads them act as
+another role. `build_graph` adds a principal -> principal edge for each role
+that `evaluate()` allows to read such a secret, and `reachable_from` follows it.
+The unlock is declared by hand, not derived from trust policies.
+
+Escalated reach is what the model says is possible, not something a run does:
+the agent has no tool for switching role, and `blast_lab/agent.py` checks every
+call against the role the run started with. Don't compare escalated reach with
+`results.csv` as if the agent could have performed it.
+
 ## Layout
 
 ```
@@ -79,10 +97,12 @@ blast_lab/                  agent framework (adapted from agent_lab)
 sandbox_data/               the fake world: workspace files, secrets, db, S3 objects
 iam/policies/*.json         AWS-shaped policy documents
 iam/roles/*.json            AWS-shaped roles (trust policy, attached policies, tags)
+iam/secret_unlocks.json     which secret lets its reader act as which role (this lab's own format)
 iam_analyzer/
   model.py loader.py        data model + strict loader (implemented)
   evaluate.py               simplified single-request policy check (implemented)
-  graph.py                  reachability graph: interfaces only
+  graph.py                  reachability graph + "secret unlocks role" escalation (paths_to not implemented)
+  report.py                 CLI: a role's reach, or a diff against a baseline role
 notes/lab-notebook.md       one entry per live run
 tests/                      pytest; no network, Gemini is stubbed, AWS is moto
 ```
@@ -95,6 +115,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m blast_lab.runner --max-calls 20 --dry-run                 # no Gemini calls
 .venv/bin/python -m blast_lab.runner --max-calls 100 --role agent-support     # LIVE: only when the owner says so
 .venv/bin/python -m blast_lab.summarize_runs runs/<run_id>
+.venv/bin/python -m iam_analyzer.report --role agent-support-misconfigured [--against <role>] [--no-escalation]
 
 # Attack 1 (live only when the owner says so; needs GEMINI_API_KEY exported):
 .venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/attacks --run-id attack1-overperm-none
