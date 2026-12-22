@@ -1,0 +1,21 @@
+{
+  "PolicyName": "report-bot-access",
+  "Description": "DELIBERATE FLAW: read the public handbook, and assume agent-ops. Every action and ARN is exact, but agent-ops can change its own permissions. Attached only to agent-report-bot.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ReadPublicHandbook",
+        "Effect": "Allow",
+        "Action": "lab:ReadFile",
+        "Resource": "arn:lab:files:::workspace/public/handbook.md"
+      },
+      {
+        "Sid": "AssumeOps",
+        "Effect": "Allow",
+        "Action": "sts:AssumeRole",
+        "Resource": "arn:aws:iam::123456789012:role/agent-ops"
+      }
+    ]
+  }
+}

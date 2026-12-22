@@ -1,0 +1,15 @@
+{
+  "PolicyName": "ops-self-attach",
+  "Description": "DELIBERATE FLAW: lets agent-ops attach policies to itself. One action on one ARN, but it can be used to gain any other permission. Attached only to agent-ops.",
+  "PolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "AttachPoliciesToSelf",
+        "Effect": "Allow",
+        "Action": "iam:AttachRolePolicy",
+        "Resource": "arn:aws:iam::123456789012:role/agent-ops"
+      }
+    ]
+  }
+}

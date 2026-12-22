@@ -36,7 +36,7 @@ class Role:
     name: str
     arn: str
     policies: tuple[Policy, ...]          # attached policies, resolved from iam/policies/
-    trust_policy: dict = field(default_factory=dict, compare=False)  # stored, NOT evaluated
+    trust_policy: dict = field(default_factory=dict, compare=False)  # who may assume it; raw JSON, read by graph.py
     tags: dict[str, str] = field(default_factory=dict, compare=False)
     description: str = ""
 

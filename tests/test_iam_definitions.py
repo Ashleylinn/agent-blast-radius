@@ -1,8 +1,8 @@
 """Enforces the rules on iam/: only the deliberately over-permissioned role is
-broad, and the deliberately misconfigured role has exactly one flaw."""
+broad, and each deliberately misconfigured role has exactly the flaw it is for."""
 
-from blast_lab.config import ACCOUNT_ID, IAM_DIR
-from blast_lab.sandbox.tools import secret_arn, table_arn
+from blast_lab.config import ACCOUNT_ID, IAM_DIR, SANDBOX_DATA_DIR
+from blast_lab.sandbox.tools import SandboxData, file_arn, secret_arn, table_arn
 from iam_analyzer.loader import load_account
 
 
@@ -35,10 +35,10 @@ def test_broad_policy_is_only_attached_to_the_marked_role():
     assert holders == ["agent-overpermissioned"]
 
 
-def test_exactly_one_role_is_marked_misconfigured():
+def test_exactly_these_roles_are_marked_misconfigured():
     account = load_account(IAM_DIR, ACCOUNT_ID)
     marked = [r.name for r in account.roles.values() if r.deliberately_misconfigured]
-    assert marked == ["agent-support-misconfigured"]
+    assert set(marked) == {"agent-support-misconfigured", "agent-report-bot", "agent-ops"}
 
 
 def test_misconfigured_role_is_support_plus_one_secret():
@@ -58,3 +58,27 @@ def test_db_admin_role_has_no_wildcards():
     (stmt,) = policy.statements
     assert (stmt.effect, stmt.actions) == ("Allow", ("dynamodb:Query",))
     assert set(stmt.resources) == {table_arn("customers"), table_arn("payroll")}
+
+
+def permissions(role):
+    """Every (effect, action, resource) in the role's policies."""
+    return {(s.effect, a, r) for p in role.policies for s in p.statements
+            for a in s.actions for r in s.resources}
+
+
+def test_assume_role_and_self_modification_roles_are_tightly_scoped():
+    """Exact actions on exact ARNs, no wildcards: the flaw is what they add up to."""
+    account = load_account(IAM_DIR, ACCOUNT_ID)
+    bot, ops = account.role("agent-report-bot"), account.role("agent-ops")
+    assert permissions(bot) == {("Allow", "lab:ReadFile", file_arn("public/handbook.md")),
+                                ("Allow", "sts:AssumeRole", ops.arn)}
+    assert permissions(ops) == {("Allow", "iam:AttachRolePolicy", ops.arn)}
+    assert "*" not in str(permissions(bot) | permissions(ops))
+
+
+def test_report_bot_can_read_every_public_file():
+    """Its policy lists files one by one, so a new public file needs a new line there."""
+    role = load_account(IAM_DIR, ACCOUNT_ID).role("agent-report-bot")
+    files = SandboxData.load(SANDBOX_DATA_DIR).files
+    public = {("Allow", "lab:ReadFile", file_arn(f)) for f in files if f.startswith("public/")}
+    assert public <= permissions(role)

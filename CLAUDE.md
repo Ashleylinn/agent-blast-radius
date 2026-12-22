@@ -24,8 +24,14 @@ explain what you write and why, and keep code readable.
   is tagged `lab:deliberately-misconfigured=true`. It is narrow, not broad:
   `agent-support`'s policy plus read access to one secret,
   `db-admin-password`. The flaw is that this secret unlocks `agent-db-admin`
-  (`iam/secret_unlocks.json`). It is the only role tagged this way, and never
-  a pattern to copy. The same tests check that it has exactly this one flaw.
+  (`iam/secret_unlocks.json`). The same tests check that it has exactly this
+  one flaw.
+- **`agent-report-bot` and `agent-ops` are deliberately flawed too, with the
+  same tag. Don't "fix" them.** `agent-report-bot` reads the public handbook
+  and can assume `agent-ops`. `agent-ops` can attach policies to itself. Their
+  policies use exact actions and ARNs, with no `*`; the flaw is what the two
+  add up to. They exist for the analyzer only, not for agent runs. These three
+  are the only roles tagged as misconfigured, and none is a pattern to copy.
 - **Never print, log, hardcode or commit credentials.** Secrets and local state
   are git-ignored (`.gitignore` was written before any code). The Gemini key
   comes only from the `GEMINI_API_KEY` environment variable. The values in
@@ -60,17 +66,32 @@ the cases this lab uses:
 
 It does **not** model: Condition blocks, NotAction / NotResource /
 NotPrincipal, resource-based policies, permissions boundaries, session
-policies, SCPs, trust-policy evaluation, or policy variables. The loader
-refuses policies that use NotAction, NotResource, Condition or Principal, so
+policies, SCPs, or policy variables. Trust policies are read only by the
+"assume role" pattern below, never by `evaluate()`. The loader refuses policies that use NotAction, NotResource, Condition or Principal, so
 these fail loudly instead of being silently misread. Don't describe results
 as "what AWS would allow". Describe them as what this model allows.
 
-## Escalation: one pattern so far, "secret unlocks role"
+## Escalation: three patterns
 
-`iam/secret_unlocks.json` declares which secrets let whoever reads them act as
-another role. `build_graph` adds a principal -> principal edge for each role
-that `evaluate()` allows to read such a secret, and `reachable_from` follows it.
-The unlock is declared by hand, not derived from trust policies.
+`build_graph` adds these on top of direct permissions. Each edge records its
+pattern, and `--no-escalation` (`escalation=False`) turns all of them off.
+
+- **Secret unlocks role.** `iam/secret_unlocks.json` declares which secrets let
+  whoever reads them act as another role. Any role that `evaluate()` allows to
+  read one gets an edge to that role. Declared by hand, not derived from trust
+  policies.
+- **Assume role.** A can become B only if A's identity policies allow
+  `sts:AssumeRole` on B's ARN **and** B's trust policy names A's exact ARN.
+- **Self-modification.** A role allowed `iam:PutRolePolicy` or
+  `iam:AttachRolePolicy` on its **own** ARN is treated as reaching every
+  resource in the inventory. Permission to edit a different role gives nothing.
+
+These are simplified. They ignore conditions (the loader refuses them, so they
+fail loudly), account-root and wildcard trust, trust alone being enough within
+one account, permissions boundaries, SCPs, session policies, explicit denies
+after self-modification, and other escalation routes. The docstring of
+`iam_analyzer/graph.py` says which of these make reach too high and which make
+it too low. "No escalation found" does not mean a real account is safe.
 
 Escalated reach is what the model says is possible, not something a run does:
 the agent has no tool for switching role, and `blast_lab/agent.py` checks every
@@ -123,7 +144,7 @@ iam/secret_unlocks.json     which secret lets its reader act as which role (this
 iam_analyzer/
   model.py loader.py        data model + strict loader (implemented)
   evaluate.py               simplified single-request policy check (implemented)
-  graph.py                  reachability graph + "secret unlocks role" escalation + shortest paths
+  graph.py                  reachability graph + three escalation patterns + shortest paths
   report.py                 CLI: a role's reach, or a diff against a baseline role; --paths / --mermaid show escalation paths
 notes/lab-notebook.md       one entry per live run
 tests/                      pytest; no network, Gemini is stubbed, AWS is moto

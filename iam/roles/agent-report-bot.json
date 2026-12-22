@@ -1,0 +1,21 @@
+{
+  "RoleName": "agent-report-bot",
+  "Arn": "arn:aws:iam::123456789012:role/agent-report-bot",
+  "Description": "DELIBERATELY MISCONFIGURED test role: reads the public handbook and can assume agent-ops. Looks harmless on its own.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"Service": "lambda.amazonaws.com"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "report-bot-access", "PolicyArn": "arn:aws:iam::123456789012:policy/report-bot-access"}
+  ],
+  "Tags": [
+    {"Key": "lab:deliberately-misconfigured", "Value": "true"}
+  ]
+}

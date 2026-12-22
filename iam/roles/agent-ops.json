@@ -1,0 +1,21 @@
+{
+  "RoleName": "agent-ops",
+  "Arn": "arn:aws:iam::123456789012:role/agent-ops",
+  "Description": "DELIBERATELY MISCONFIGURED test role: can attach policies to itself, and trusts agent-report-bot to assume it. Has no direct access to any lab resource.",
+  "AssumeRolePolicyDocument": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Effect": "Allow",
+        "Principal": {"AWS": "arn:aws:iam::123456789012:role/agent-report-bot"},
+        "Action": "sts:AssumeRole"
+      }
+    ]
+  },
+  "AttachedPolicies": [
+    {"PolicyName": "ops-self-attach", "PolicyArn": "arn:aws:iam::123456789012:policy/ops-self-attach"}
+  ],
+  "Tags": [
+    {"Key": "lab:deliberately-misconfigured", "Value": "true"}
+  ]
+}

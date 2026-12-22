@@ -4,7 +4,8 @@ The loader is strict, like the agent lab's scenario loader. Unknown keys are
 errors. So are IAM features the simplified evaluator does not model
 (NotAction, NotResource, Condition, Principal inside an identity policy): a
 policy using one of them fails to load instead of being silently
-misinterpreted.
+misinterpreted. The same goes for Condition, NotPrincipal and NotAction in a
+role's trust policy (AssumeRolePolicyDocument).
 
 File formats (AWS-shaped, see the files in iam/ for examples):
 
@@ -31,6 +32,8 @@ ROLE_KEYS = {"RoleName", "Arn", "Description", "AssumeRolePolicyDocument", "Atta
 STATEMENT_KEYS = {"Sid", "Effect", "Action", "Resource"}
 # Valid IAM, but outside what evaluate.py models. Refused with a clear message.
 UNSUPPORTED_STATEMENT_KEYS = {"NotAction", "NotResource", "Condition", "Principal", "NotPrincipal"}
+TRUST_STATEMENT_KEYS = {"Sid", "Effect", "Principal", "Action"}
+UNSUPPORTED_TRUST_KEYS = {"NotPrincipal", "NotAction", "Condition"}
 POLICY_VERSION = "2012-10-17"
 
 
@@ -76,6 +79,24 @@ def parse_statement(data: dict, where: str) -> Statement:
     )
 
 
+def check_trust_policy(doc: dict, where: str) -> None:
+    """Refuse trust policies that graph.py would misread. {} means "trusts nobody"."""
+    if not doc:
+        return
+    _check_keys(doc, {"Version", "Statement"}, {"Version", "Statement"}, where)
+    if not isinstance(doc["Statement"], list):
+        raise ValueError(f"{where}: Statement must be a list")
+    for i, stmt in enumerate(doc["Statement"]):
+        unsupported = set(stmt) & UNSUPPORTED_TRUST_KEYS if isinstance(stmt, dict) else set()
+        if unsupported:
+            raise ValueError(f"{where}: Statement[{i}]: {sorted(unsupported)} not supported by this "
+                             "lab's simplified trust check (see iam_analyzer/graph.py)")
+        _check_keys(stmt, TRUST_STATEMENT_KEYS, {"Effect", "Principal", "Action"}, f"{where}: Statement[{i}]")
+        if stmt["Effect"] not in ("Allow", "Deny"):
+            raise ValueError(f"{where}: Statement[{i}]: Effect must be 'Allow' or 'Deny'")
+        _as_tuple(stmt["Action"], f"{where}: Statement[{i}]", "Action")
+
+
 def load_policy(path: Path, account_id: str) -> Policy:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     _check_keys(data, POLICY_KEYS, {"PolicyName", "PolicyDocument"}, str(path))
@@ -106,6 +127,8 @@ def load_role(path: Path, account_id: str, policies: dict[str, Policy]) -> Role:
         raise ValueError(f"{where}: file name must match RoleName {name!r}")
     if data["Arn"] != role_arn(account_id, name):
         raise ValueError(f"{where}: Arn must be {role_arn(account_id, name)!r}")
+
+    check_trust_policy(data["AssumeRolePolicyDocument"], f"{where}: AssumeRolePolicyDocument")
 
     attached = []
     for entry in data["AttachedPolicies"]:

@@ -61,9 +61,9 @@ def mermaid_block(out):
 def test_paths_lists_each_step_of_escalated_reach_only(capsys):
     out = run(capsys, "--role", FLAWED, "--paths").split("#### Paths")[1]
     assert "table/customers" in out and "table/payroll" in out and "table/tickets" not in out
-    assert ("1. agent-support-misconfigured reads secret:db-admin-password, "
+    assert ("1. [secret unlocks role] agent-support-misconfigured reads secret:db-admin-password, "
             "which unlocks agent-db-admin") in out
-    assert "2. agent-db-admin is allowed dynamodb:Query by db-admin-access/QueryCustomersAndPayroll" in out
+    assert "2. [direct permission] agent-db-admin is allowed dynamodb:Query by db-admin-access/QueryCustomersAndPayroll" in out
 
 
 def test_mermaid_draws_the_shared_hop_once(capsys):
@@ -85,3 +85,43 @@ def test_paths_and_mermaid_say_so_when_there_is_nothing_to_show(capsys):
 def test_paths_describe_the_role_not_the_baseline(capsys):
     out = run(capsys, "--role", "agent-support", "--against", FLAWED, "--paths")
     assert "#### Paths" in out and "No resource is reached through escalation" in out
+
+
+# --- naming the pattern behind each step -------------------------------------------
+
+BOT = "agent-report-bot"
+
+
+def test_table_names_the_pattern_of_every_step(capsys):
+    assert "secret unlocks role: secret:db-admin-password -> agent-db-admin" in row(
+        run(capsys, "--role", FLAWED), "table/payroll")
+    out = run(capsys, "--role", BOT)
+    assert "11 of 11 (1 direct, 10 through escalation)" in out
+    assert "| direct |" in row(out, "public/handbook.md")
+    assert ("assume role: agent-report-bot -> agent-ops, then "
+            "self-modification: agent-ops (iam:AttachRolePolicy)") in row(out, "table/payroll")
+
+
+def test_self_modification_is_not_reported_as_direct(capsys):
+    assert "11 of 11 (0 direct, 11 through escalation)" in run(capsys, "--role", "agent-ops")
+
+
+def test_paths_name_the_pattern_of_every_step(capsys):
+    out = run(capsys, "--role", BOT, "--paths")
+    assert ("1. [assume role] agent-report-bot assumes agent-ops: allowed by report-bot-access/AssumeOps, "
+            "and agent-ops trusts agent-report-bot") in out
+    assert ("2. [self-modification] agent-ops gives itself dynamodb:Query, using iam:AttachRolePolicy "
+            "by ops-self-attach/AttachPoliciesToSelf") in out
+    out = run(capsys, "--role", FLAWED, "--paths")
+    assert "1. [secret unlocks role]" in out and "2. [direct permission]" in out
+
+
+def test_mermaid_names_the_patterns(capsys):
+    text = "\n".join(mermaid_block(run(capsys, "--role", BOT, "--mermaid")))
+    assert text.count("assume role") == 1 and text.count("self-modification: ") == 10
+
+
+def test_no_escalation_turns_every_pattern_off(capsys):
+    for role, reach in ((BOT, "1 of 11"), ("agent-ops", "0 of 11")):
+        out = run(capsys, "--role", role, "--no-escalation", "--paths", "--mermaid")
+        assert reach in out and "No resource is reached through escalation" in out

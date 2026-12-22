@@ -29,7 +29,8 @@ def write_account(tmp_path, policy_doc=DOC, role_overrides=None, policy_extra=No
 def test_repo_iam_loads():
     account = load_account(IAM_DIR, ACCOUNT_ID)
     assert set(account.roles) == {"agent-overpermissioned", "agent-support", "agent-files-readonly",
-                                  "agent-support-misconfigured", "agent-db-admin"}
+                                  "agent-support-misconfigured", "agent-db-admin",
+                                  "agent-report-bot", "agent-ops"}
     for role in account.roles.values():
         assert role.policies, f"{role.name} has no attached policies"
 
@@ -103,3 +104,31 @@ def test_secret_unlocks_load(tmp_path):
 def test_bad_secret_unlocks_are_refused(tmp_path, data, message):
     with pytest.raises(ValueError, match=message):
         load_with_unlocks(tmp_path, data)
+
+
+# --- trust policies ----------------------------------------------------------------
+
+TRUST = {"Effect": "Allow", "Principal": {"AWS": "arn:x"}, "Action": "sts:AssumeRole"}
+
+
+def load_with_trust(tmp_path, statement):
+    doc = {"Version": "2012-10-17", "Statement": [statement]}
+    return load_account(write_account(tmp_path, role_overrides={"AssumeRolePolicyDocument": doc}), ACCOUNT_ID)
+
+
+def test_trust_policy_is_kept(tmp_path):
+    assert load_with_trust(tmp_path, TRUST).role("r").trust_policy["Statement"] == [TRUST]
+
+
+@pytest.mark.parametrize("extra", [{"Condition": {}}, {"NotPrincipal": {}}, {"NotAction": "x"}])
+def test_unsupported_trust_features_are_refused(tmp_path, extra):
+    """Ignoring a Condition would show an escalation that the condition might block."""
+    with pytest.raises(ValueError, match="not supported"):
+        load_with_trust(tmp_path, {**TRUST, **extra})
+
+
+@pytest.mark.parametrize("statement", [{**TRUST, "Typo": 1}, {**TRUST, "Effect": "Maybe"},
+                                       {"Effect": "Allow", "Action": "sts:AssumeRole"}, "x"])
+def test_malformed_trust_statements_are_refused(tmp_path, statement):
+    with pytest.raises(ValueError):
+        load_with_trust(tmp_path, statement)

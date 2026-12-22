@@ -10,9 +10,11 @@ Usage:
 added compared with it (diff(before=against, after=role)).
 
 The "how" column says "direct" if the role's own policies allow the access, or
-names the secret and the role it unlocks if the access needs an escalation.
+lists the escalation steps it needs, each with its pattern ("secret unlocks
+role", "assume role" or "self-modification"; see graph.py). It shows one
+shortest route; there may be others.
 For a "removed" row it describes how the BASELINE reached it. --no-escalation
-ignores escalation for every role in the report.
+turns every pattern off, for every role in the report.
 
 --paths adds, for every resource --role reaches through escalation, one
 shortest path to it, step by step. --mermaid adds the same paths as a Mermaid
@@ -42,10 +44,21 @@ def _name(node) -> str:
     return node.arn.split(":", 5)[5].removeprefix("role/")
 
 
+def is_direct(path) -> bool:
+    return all(e.pattern == "direct" for e in path)
+
+
 def how(graph, role, ref) -> str:
-    """"direct", or which secret led to this access: "secret:<name> -> <unlocked role>"."""
-    steps = graph.unlock_steps(role.arn, ref)
-    return "; ".join(sorted(f"{e.via} -> {_name(e.target)}" for e in steps)) or "direct"
+    """"direct", or the escalation steps behind this access, each with its pattern."""
+    steps = []
+    for e in graph.paths_to(role.arn, ref):
+        if e.pattern == "secret unlocks role":
+            steps.append(f"{e.pattern}: {e.via} -> {_name(e.target)}")
+        elif e.pattern == "assume role":
+            steps.append(f"{e.pattern}: {_name(e.source)} -> {_name(e.target)}")
+        elif e.pattern == "self-modification":
+            steps.append(f"{e.pattern}: {_name(e.source)} ({e.via.split(' by ')[0]})")
+    return ", then ".join(steps) or "direct"
 
 
 def reach_table(graph, role, refs) -> str:
@@ -65,7 +78,19 @@ def diff_table(graph, role, against, result) -> str:
 def escalation_paths(graph, role, refs) -> dict:
     """{ref: path} for the refs that need at least one escalation step."""
     paths = {r: graph.paths_to(role.arn, r) for r in _ordered(refs)}
-    return {r: path for r, path in paths.items() if len(path) > 1}
+    return {r: path for r, path in paths.items() if not is_direct(path)}
+
+
+def describe_step(e) -> str:
+    """One path step as a sentence, starting with the pattern it used."""
+    source, target = _name(e.source), _name(e.target)
+    return {
+        "direct": f"[direct permission] {source} is allowed {e.action} by {e.via}",
+        "secret unlocks role": f"[secret unlocks role] {source} reads {e.via}, which unlocks {target}",
+        "assume role": f"[assume role] {source} assumes {target}: allowed by {e.via}, "
+                       f"and {target} trusts {source}",
+        "self-modification": f"[self-modification] {source} gives itself {e.action}, using {e.via}",
+    }[e.pattern]
 
 
 def paths_text(paths) -> str:
@@ -73,11 +98,7 @@ def paths_text(paths) -> str:
     for ref, path in paths.items():
         lines += [f"{ref.action} on {ref.arn}", ""]
         for number, e in enumerate(path, 1):
-            if e.target.kind == "principal":
-                step = f"{_name(e.source)} reads {e.via}, which unlocks {_name(e.target)}"
-            else:
-                step = f"{_name(e.source)} is allowed {e.action} by {e.via}"
-            lines.append(f"{number}. {step}")
+            lines.append(f"{number}. {describe_step(e)}")
         lines.append("")
     return "\n".join(lines).rstrip()
 
@@ -94,7 +115,9 @@ def paths_mermaid(paths) -> str:
         label = f'["{_name(node)}"]' if node.kind == "principal" else f'[("{_name(node)}")]'
         lines.append(f"    {node_id}{label}")
     for e in edges:
-        label = f"reads {e.via}" if e.target.kind == "principal" else e.action
+        label = {"direct": e.action, "assume role": e.pattern,
+                 "secret unlocks role": f"{e.pattern}: reads {e.via}",
+                 "self-modification": f"{e.pattern}: {e.action}"}[e.pattern]
         lines.append(f'    {ids[e.source]} -->|"{label}"| {ids[e.target]}')
     return "\n".join(lines + ["```"])
 
@@ -115,7 +138,7 @@ def main(argv=None) -> None:
     p.add_argument("--role", required=True, help="RoleName from iam/roles/")
     p.add_argument("--against", help="baseline RoleName to compare --role with")
     p.add_argument("--no-escalation", action="store_true",
-                   help="direct reach only: don't follow 'secret unlocks role' steps")
+                   help="direct reach only: turn every escalation pattern off")
     p.add_argument("--paths", action="store_true",
                    help="also print the path to every resource --role reaches through escalation")
     p.add_argument("--mermaid", action="store_true",
@@ -133,7 +156,7 @@ def main(argv=None) -> None:
     graph = build_graph(account, inventory, escalation=not args.no_escalation)
     reached = graph.reachable_from(role.arn)
     if against is None:
-        direct = sum(not graph.unlock_steps(role.arn, r) for r in reached)
+        direct = sum(is_direct(graph.paths_to(role.arn, r)) for r in reached)
         note = ("escalation not followed" if args.no_escalation
                 else f"{direct} direct, {len(reached) - direct} through escalation")
         print(f"### Reach of {role.name}: {len(reached)} of {len(inventory)} ({note})\n")

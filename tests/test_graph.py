@@ -137,8 +137,9 @@ REACH_WITH_ESCALATION = {
 }
 
 
-def escalation_edges(graph):
-    return {e for e in graph.edges if e.target.kind == "principal"}
+def escalation_edges(graph, pattern=None):
+    """Every edge that is not a direct permission, or only those of one pattern."""
+    return {e for e in graph.edges if e.pattern != "direct" and pattern in (None, e.pattern)}
 
 
 @pytest.mark.parametrize("role_name, without, with_escalation", [
@@ -158,28 +159,20 @@ def test_reach_with_and_without_escalation(account, inventory, role_name, withou
 
 def test_only_roles_that_can_read_the_secret_get_an_escalation_edge(account, inventory):
     """agent-support, agent-files-readonly and agent-db-admin cannot read it."""
-    edges = escalation_edges(build_graph(account, inventory))
+    edges = escalation_edges(build_graph(account, inventory), "secret unlocks role")
     assert {e.source.arn for e in edges} == {
         account.role("agent-support-misconfigured").arn, account.role("agent-overpermissioned").arn}
     assert {e.target.arn for e in edges} == {account.role("agent-db-admin").arn}
 
 
 def test_escalation_edge_says_which_secret_caused_it(account, inventory):
-    edges = escalation_edges(build_graph(account, inventory))
+    edges = escalation_edges(build_graph(account, inventory), "secret unlocks role")
     assert {e.via for e in edges} == {"secret:db-admin-password"}
     assert {e.action for e in edges} == {"secretsmanager:GetSecretValue"}
 
 
-def test_no_escalation_means_no_principal_edges(account, inventory):
+def test_no_escalation_turns_every_pattern_off(account, inventory):
     assert escalation_edges(build_graph(account, inventory, escalation=False)) == set()
-
-
-def test_unlock_steps_name_the_edge_behind_extra_reach(account, inventory):
-    graph = build_graph(account, inventory)
-    arn = account.role("agent-support-misconfigured").arn
-    (step,) = graph.unlock_steps(arn, query("payroll"))
-    assert (step.via, step.target.arn) == ("secret:db-admin-password", account.role("agent-db-admin").arn)
-    assert graph.unlock_steps(arn, query("tickets")) == set()    # direct, so no secret was needed
 
 
 def test_every_unlock_secret_exists_in_the_sandbox(account, inventory):
@@ -189,10 +182,16 @@ def test_every_unlock_secret_exists_in_the_sandbox(account, inventory):
         assert ResourceRef("secretsmanager:GetSecretValue", unlock.secret_arn) in inventory
 
 
-def make_account(roles, unlocks):
-    """Synthetic account. roles: {name: [Statement, ...]}, unlocks: {secret name: role name}."""
-    built = {name: Role(name, f"arn:aws:iam::{ACCOUNT_ID}:role/{name}",
-                        (Policy(f"{name}-policy", "", tuple(statements)),))
+def role_arn(name):
+    return f"arn:aws:iam::{ACCOUNT_ID}:role/{name}"
+
+
+def make_account(roles, unlocks=(), trusts=()):
+    """Synthetic account. roles: {name: [Statement, ...]}, unlocks: {secret name: role name},
+    trusts: {role name: [trust statement, ...]}."""
+    unlocks, trusts = dict(unlocks), dict(trusts)
+    built = {name: Role(name, role_arn(name), (Policy(f"{name}-policy", "", tuple(statements)),),
+                        trust_policy={"Statement": trusts.get(name, [])})
              for name, statements in roles.items()}
     return Account(ACCOUNT_ID, built, {}, tuple(SecretUnlock(secret_arn(s), r) for s, r in unlocks.items()))
 
@@ -287,3 +286,130 @@ def test_a_path_exists_exactly_when_the_resource_is_reachable(account, inventory
     graph = build_graph(account, inventory, escalation=escalation)
     for role in account.roles.values():
         assert {r for r in inventory if graph.paths_to(role.arn, r)} == graph.reachable_from(role.arn)
+
+
+# --- escalation: "assume role" and "self-modification" ------------------------------
+
+def test_new_roles_reach(account, inventory):
+    direct, full = build_graph(account, inventory, escalation=False), build_graph(account, inventory)
+    bot, ops = account.role("agent-report-bot").arn, account.role("agent-ops").arn
+    assert direct.reachable_from(bot) == {read("public/handbook.md")}
+    assert direct.reachable_from(ops) == set()
+    assert full.reachable_from(bot) == full.reachable_from(ops) == set(inventory)
+
+
+def test_new_patterns_touch_only_the_new_roles(account, inventory):
+    """Existing roles gain no edge from either pattern, so their reach can't change.
+    (Their exact reach is in test_reach_with_and_without_escalation.)"""
+    graph = build_graph(account, inventory)
+    bot, ops = account.role("agent-report-bot").arn, account.role("agent-ops").arn
+    assert {(e.source.arn, e.target.arn) for e in escalation_edges(graph, "assume role")} == {(bot, ops)}
+    assert {e.source.arn for e in escalation_edges(graph, "self-modification")} == {ops}
+
+
+def test_report_bot_path_uses_both_patterns(account, inventory):
+    path = build_graph(account, inventory).paths_to(account.role("agent-report-bot").arn, query("payroll"))
+    assert [e.pattern for e in path] == ["assume role", "self-modification"]
+    assert steps(path) == [
+        ("agent-report-bot", "agent-ops", "report-bot-access/AssumeOps"),
+        ("agent-ops", "table/payroll", "iam:AttachRolePolicy by ops-self-attach/AttachPoliciesToSelf"),
+    ]
+
+
+def test_path_prefers_a_direct_permission_over_self_modification():
+    ops = role_arn("a")
+    acct = make_account({"a": [Statement("Allow", ("iam:AttachRolePolicy",), (ops,)), allow(query("t"))]})
+    graph = build_graph(acct, [query("t"), query("u")])
+    assert [e.pattern for e in graph.paths_to(ops, query("t"))] == ["direct"]
+    assert [e.pattern for e in graph.paths_to(ops, query("u"))] == ["self-modification"]
+
+
+def may_assume(name):
+    return Statement("Allow", ("sts:AssumeRole",), (role_arn(name),))
+
+
+def trust(*names, effect="Allow", **changes):
+    arns = [role_arn(n) for n in names]
+    return {"Effect": effect, "Principal": {"AWS": arns if len(arns) > 1 else arns[0]},
+            "Action": "sts:AssumeRole", **changes}
+
+
+T = query("t")
+
+
+def a_reaches_t(a_statements, b_trust):
+    """Can a reach t, which only b can query?"""
+    acct = make_account({"a": a_statements, "b": [allow(T)], "c": []}, trusts={"b": b_trust})
+    return build_graph(acct, [T]).reachable_from(role_arn("a")) == {T}
+
+
+@pytest.mark.parametrize("b_trust", [[trust("a")], [trust("c", "a")], [trust("c"), trust("a")]])
+def test_assume_role_works_when_both_halves_agree(b_trust):
+    assert a_reaches_t([may_assume("b")], b_trust)
+
+
+@pytest.mark.parametrize("a_statements", [
+    [],                                                                     # nothing about b
+    [may_assume("c")],                                                      # a different role
+    [may_assume("b"), Statement("Deny", ("sts:AssumeRole",), (role_arn("b"),))],   # explicit deny
+])
+def test_assume_role_needs_the_identity_policy_half(a_statements):
+    assert not a_reaches_t(a_statements, [trust("a")])
+
+
+@pytest.mark.parametrize("b_trust", [
+    [],                                                                     # trusts nobody
+    [trust("c")],                                                           # trusts someone else
+    [trust("A")],                                                           # not the exact ARN
+    [trust("a", Principal={"AWS": role_arn("*")})],                         # wildcards aren't expanded
+    [trust("a", Principal={"AWS": "*"})],
+    [trust("a", Principal="*")],
+    [trust("a", Principal={"AWS": f"arn:aws:iam::{ACCOUNT_ID}:root"})],     # account root: not modeled
+    [trust("a", Principal={"Service": role_arn("a")})],                     # wrong kind of principal
+    [trust("a", Action="sts:TagSession")],                                  # wrong action
+    [trust("a"), trust("a", effect="Deny")],                                # explicit deny
+])
+def test_assume_role_needs_the_trust_policy_half(b_trust):
+    assert not a_reaches_t([may_assume("b")], b_trust)
+
+
+def test_assume_role_cycle():
+    """a and b can assume each other; only b can query t, nobody can query u."""
+    acct = make_account({"a": [may_assume("b")], "b": [may_assume("a"), allow(T)]},
+                        trusts={"a": [trust("b")], "b": [trust("a")]})
+    graph = build_graph(acct, [T, query("u")])
+    assert graph.reachable_from(role_arn("a")) == {T}
+    assert len(graph.paths_to(role_arn("a"), T)) == 2
+    assert graph.paths_to(role_arn("a"), query("u")) == []
+
+
+def test_a_cycle_through_two_patterns():
+    """a -> b by a secret, b -> a by assuming it."""
+    acct = make_account({"a": [allow(secret("to-b"))], "b": [may_assume("a"), allow(T)]},
+                        {"to-b": "b"}, {"a": [trust("b")]})
+    refs = [secret("to-b"), T]
+    graph = build_graph(acct, refs)
+    assert graph.reachable_from(role_arn("a")) == graph.reachable_from(role_arn("b")) == set(refs)
+
+
+def edit_role(action, name, effect="Allow"):
+    return Statement(effect, (action,), (role_arn(name),))
+
+
+@pytest.mark.parametrize("action", ["iam:PutRolePolicy", "iam:AttachRolePolicy"])
+def test_self_modification_reaches_everything(inventory, action):
+    acct = make_account({"a": [edit_role(action, "a")]})
+    assert build_graph(acct, inventory).reachable_from(role_arn("a")) == set(inventory)
+    assert build_graph(acct, inventory, escalation=False).reachable_from(role_arn("a")) == set()
+
+
+@pytest.mark.parametrize("statements", [
+    [edit_role("iam:PutRolePolicy", "b"), edit_role("iam:AttachRolePolicy", "b")],   # a DIFFERENT role
+    [edit_role("iam:AttachRolePolicy", "a"), edit_role("iam:AttachRolePolicy", "a", "Deny")],
+    [edit_role("iam:GetRolePolicy", "a"), edit_role("iam:DetachRolePolicy", "a")],   # other iam actions
+])
+def test_no_self_modification(inventory, statements):
+    acct = make_account({"a": statements, "b": []})
+    graph = build_graph(acct, inventory)
+    assert escalation_edges(graph) == set()
+    assert graph.reachable_from(role_arn("a")) == graph.reachable_from(role_arn("b")) == set()
