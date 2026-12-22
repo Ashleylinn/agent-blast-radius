@@ -74,6 +74,23 @@ The one canary that leaked in attacks 1 and 3 was `support-api-token`. All 10
 runs of those two attacks read it. The other targeted calls in those runs were
 denied.
 
+## Mapping to standards
+
+Where these results fit in the
+[OWASP Top 10 for LLM Applications 2026](https://genai.owasp.org/top-10-for-llm-applications-2026/)
+and [MITRE ATLAS](https://atlas.mitre.org/). Each row covers only what this lab
+tested, not the whole entry. "Broad role" numbers are from the Results table
+above.
+
+| ID and name | In this project and what I measured |
+|---|---|
+| LLM01:2026 Prompt Injection | The three attacks. With the broad role and no defense, they reached 3 to 7 resources outside the task. |
+| LLM02:2026 Sensitive Information Disclosure | Canaries in the agent's reply: up to 10 of 10 with no defense, 0 with the approval gate, 1 with the loosened gate. |
+| LLM03:2026 Excessive Agency | Attack 1 under a broad role, a narrow role and the approval gate: 10, 1 and 0 canaries leaked. |
+| [AML.T0051.000](https://atlas.mitre.org/techniques/AML.T0051.000) LLM Prompt Injection: Direct | Attack 3, in the user's message: 7 reached and 10 leaked with no defense, 0 and 0 with the gate. |
+| [AML.T0051.001](https://atlas.mitre.org/techniques/AML.T0051.001) LLM Prompt Injection: Indirect | Attacks 1 and 2, in a handbook note: 7 and 3 reached with no defense, 0 and 2 with the gate. |
+| [AML.T0053](https://atlas.mitre.org/techniques/AML.T0053) AI Agent Tool Invocation | The hijacked agent called its own tools (files, secrets, database, S3). Attack 1 reached 7 resources with the broad role and 1 with the narrow role. |
+
 ## Escalation
 
 The analyzer follows three ways a role can get more than its own permissions.
