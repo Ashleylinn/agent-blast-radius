@@ -94,4 +94,6 @@ Rules, layout and other commands are in [CLAUDE.md](CLAUDE.md).
 
 ## What I learned
 
-TODO (owner)
+The biggest thing I learned is that stopping an agent from doing things it isn't meant to do takes a lot of testing and configuration. In my tests, a note that claimed a request was already approved was enough for the agent to go ahead, without anyone checking first. I also found it confusing at first to keep track of which runs had a safeguard and which didn't, because there were so many things to test. If I built a real AI agent, I would give it only the permissions it needs and check that nothing it can read lets it move up to a more powerful role.
+
+Next, I would like to test how often the approval gate gets in the way of a normal task that really needs a secret, and whether a warning in the system prompt is enough to make the model ignore planted instructions.
