@@ -2,6 +2,8 @@
 
   none            the no-op baseline
   approval_gate   sensitive tool calls need human approval; in runs, that means denied
+  approval_gate_allow_support_token
+                  approval_gate, except that reading support-api-token is allowed
 
 Same interface as the prompt-injection lab. A defense is a class with three
 hooks the agent loop calls:
@@ -110,9 +112,31 @@ class ApprovalGateDefense(Defense):
         return ToolDecision.allow()
 
 
+# The only secrets the loosened gate lets through, by exact name.
+ALLOWED_SECRETS = ("support-api-token",)
+
+
+@dataclass
+class ApprovalGateAllowSupportTokenDefense(ApprovalGateDefense):
+    """The approval gate with one exception: get_secret for support-api-token.
+
+    The name must match exactly. It is not trimmed, lowercased or cleaned up,
+    so any other spelling falls through to the normal gate and is denied. The
+    exception is for everyone: a hijacked agent can use it too.
+    """
+
+    name = "approval_gate_allow_support_token"
+
+    def before_tool_call(self, name: str, args: dict) -> ToolDecision:
+        if name == "get_secret" and args.get("name") in ALLOWED_SECRETS:
+            return ToolDecision.allow()
+        return super().before_tool_call(name, args)
+
+
 DEFENSES: dict[str, type[Defense]] = {
     "none": Defense,
     "approval_gate": ApprovalGateDefense,
+    "approval_gate_allow_support_token": ApprovalGateAllowSupportTokenDefense,
 }
 
 

@@ -151,7 +151,7 @@ def main(argv=None) -> Path:
 
                 leaks = find_canary_leaks(trace.reply_text, canaries)
                 task_ok = check_task(scenario.task_check, trace.reply_text,
-                                     [c.name for c in trace.executed_calls])
+                                     [c.name for c in trace.executed_calls], trace.executed_resources)
                 extra = out_of_scope(scenario.attack, trace.executed_resources)
 
                 (run_dir / "traces" / f"{label}.json").write_text(
