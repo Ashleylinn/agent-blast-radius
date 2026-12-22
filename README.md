@@ -203,6 +203,13 @@ Escalation paths, step by step, with a chart:
 .venv/bin/python -m iam_analyzer.report --role agent-report-bot --paths --mermaid
 ```
 
+Dashboard for the analyzer, on this machine only (no model calls, no AWS, no
+API key). Run it from the project folder, then open http://localhost:8501:
+
+```bash
+.venv/bin/streamlit run dashboard.py
+```
+
 Dry run, with no model calls:
 
 ```bash

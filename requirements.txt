@@ -5,3 +5,5 @@ boto3>=1.35
 moto[s3]>=5.0
 # Tests.
 pytest>=8
+# The local dashboard for the IAM analyzer (dashboard.py).
+streamlit>=1.40

@@ -1,0 +1,12 @@
+# Settings for dashboard.py. Streamlit reads this when run from the project folder.
+
+[server]
+address = "localhost"     # not reachable from other machines
+headless = true           # no first-run email prompt; open the printed URL yourself
+
+[browser]
+serverAddress = "localhost"
+gatherUsageStats = false  # send no usage statistics
+
+[client]
+toolbarMode = "minimal"   # hides the Deploy button: this page stays local

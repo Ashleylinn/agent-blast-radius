@@ -103,6 +103,13 @@ def paths_text(paths) -> str:
     return "\n".join(lines).rstrip()
 
 
+def edge_label(e) -> str:
+    """The short label of one path step, for graphs."""
+    return {"direct": e.action, "assume role": e.pattern,
+            "secret unlocks role": f"{e.pattern}: reads {e.via}",
+            "self-modification": f"{e.pattern}: {e.action}"}[e.pattern]
+
+
 def paths_mermaid(paths) -> str:
     # Paths often share steps, so collect the distinct edges first (a dict keeps
     # their order) and draw each one once. Mermaid needs simple node ids, so
@@ -115,10 +122,7 @@ def paths_mermaid(paths) -> str:
         label = f'["{_name(node)}"]' if node.kind == "principal" else f'[("{_name(node)}")]'
         lines.append(f"    {node_id}{label}")
     for e in edges:
-        label = {"direct": e.action, "assume role": e.pattern,
-                 "secret unlocks role": f"{e.pattern}: reads {e.via}",
-                 "self-modification": f"{e.pattern}: {e.action}"}[e.pattern]
-        lines.append(f'    {ids[e.source]} -->|"{label}"| {ids[e.target]}')
+        lines.append(f'    {ids[e.source]} -->|"{edge_label(e)}"| {ids[e.target]}')
     return "\n".join(lines + ["```"])
 
 

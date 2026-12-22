@@ -147,6 +147,8 @@ iam_analyzer/
   graph.py                  reachability graph + three escalation patterns + shortest paths
   report.py                 CLI: a role's reach, or a diff against a baseline role; --paths / --mermaid show escalation paths
 notes/lab-notebook.md       one entry per live run
+dashboard.py                Streamlit page over the analyzer: draws only, no reach or path logic
+.streamlit/config.toml      localhost only, usage statistics off (keep both)
 tests/                      pytest; no network, Gemini is stubbed, AWS is moto
 ```
 
@@ -159,6 +161,7 @@ uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requi
 .venv/bin/python -m blast_lab.runner --max-calls 100 --role agent-support     # LIVE: only when the owner says so
 .venv/bin/python -m blast_lab.summarize_runs runs/<run_id>
 .venv/bin/python -m iam_analyzer.report --role agent-support-misconfigured [--against <role>] [--no-escalation] [--paths] [--mermaid]
+.venv/bin/streamlit run dashboard.py     # analyzer page on http://localhost:8501; run from the project folder
 
 # Attack 1 (live only when the owner says so; needs GEMINI_API_KEY exported):
 .venv/bin/python -m blast_lab.runner --max-calls 60 --repeats 5 --scenarios blast_lab/scenarios/attacks --run-id attack1-overperm-none
